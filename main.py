@@ -185,125 +185,125 @@ def list_versions():
 
 # --- NEW: Streaming endpoint (SSE) ---
 
-@app.post(
-    "/landing-page/generate/stream",
-    responses={200: {"content": {"text/event-stream": {}}}},
-)
-def stream_generate(req: GenerateRequest):
-    """
-    Streams tokens from v0 Model API (SSE), then finalizes by calling generate_or_continue
-    to get preview_url + files. SSE events:
-      - event: token   -> incremental text chunks
-      - event: status  -> status updates
-      - event: result  -> final JSON {preview_url, files, chat_id, project_id}
-      - event: error   -> error JSON
-    """
-    # local imports to avoid modifying your global imports
-    import json
-    import requests
-    from typing import Optional
-    from fastapi.responses import StreamingResponse
-
-    MODEL_API_URL = "https://api.v0.dev/v1/chat/completions"
-
-    def sse_format(data: dict | str, event: Optional[str] = None) -> str:
-        """Format a dict or string as an SSE message."""
-        payload = json.dumps(data) if isinstance(data, dict) else str(data)
-        lines = []
-        if event:
-            lines.append(f"event: {event}")
-        for chunk in payload.splitlines():
-            lines.append(f"data: {chunk}")
-        lines.append("")  # blank line terminator
-        return "\n".join(lines) + "\n"
-
-    def event_stream():
-        # 1) Stream from Model API (OpenAI-compatible SSE)
-        messages = []
-        if req.system:
-            messages.append({"role": "system", "content": req.system})
-        messages.append({"role": "user", "content": req.user_prompt})
-
-        model_id = req.model_id or "v0-1.5-md"
-        model_payload = {
-            "model": model_id,
-            "messages": messages,
-            "stream": True,
-        }
-
-        yield sse_format({"message": "starting generation (streaming tokens)..."}, event="status")
-
-        try:
-            with requests.post(
-                    MODEL_API_URL,
-                    headers={**HEADERS, "Content-Type": "application/json"},
-                    json=model_payload,
-                    stream=True,
-                    timeout=600,
-            ) as r:
-                r.raise_for_status()
-                buffer = ""
-                for chunk in r.iter_content(chunk_size=1024, decode_unicode=True):
-                    if not chunk:
-                        continue
-                    buffer += chunk
-                    # Parse SSE lines (each starts with 'data: ')
-                    while True:
-                        nl = buffer.find("\n")
-                        if nl == -1:
-                            break
-                        line = buffer[:nl].strip()
-                        buffer = buffer[nl + 1:]
-                        if not line:
-                            continue
-                        if line.startswith("data: "):
-                            data = line[6:]
-                            if data == "[DONE]":
-                                yield sse_format({"message": "stream complete"}, event="status")
-                                raise StopIteration
-
-                            # Try to parse JSON; but be defensive about shape
-                            try:
-                                obj = json.loads(data)
-                            except json.JSONDecodeError:
-                                # Non-JSON keepalive/comment — ignore
-                                continue
-
-                            # If the API returned an error envelope
-                            if isinstance(obj, dict) and obj.get("error"):
-                                yield sse_format({"error": obj["error"]}, event="error")
-                                continue
-
-                            # OpenAI-style stream frame: choices may be missing or empty
-                            choices = obj.get("choices") or []
-                            if not choices:
-                                # Nothing to emit; just continue
-                                continue
-
-                            delta = choices[0].get("delta") or {}
-
-                            # Sometimes the first delta carries only {"role": "assistant"}; ignore
-                            content = delta.get("content")
-                            if content:
-                                # This is a token chunk (text)
-                                yield sse_format(content, event="token")
-        except StopIteration:
-            pass
-        except Exception as e:
-            yield sse_format({"error": f"model stream error: {str(e)}"}, event="error")
-            return
-
-        # 2) Finalize via your existing Platform API flow
-        yield sse_format({"message": "finalizing with Platform API..."}, event="status")
-
-        try:
-            # Reuse your existing function directly (no HTTP hop)
-            result = generate_or_continue(req)  # calls your /landing-page/generate logic
-            yield sse_format(result, event="result")
-        except Exception as e:
-            yield sse_format({"error": f"finalize error: {str(e)}"}, event="error")
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+# @app.post(
+#     "/landing-page/generate/stream",
+#     responses={200: {"content": {"text/event-stream": {}}}},
+# )
+# def stream_generate(req: GenerateRequest):
+#     """
+#     Streams tokens from v0 Model API (SSE), then finalizes by calling generate_or_continue
+#     to get preview_url + files. SSE events:
+#       - event: token   -> incremental text chunks
+#       - event: status  -> status updates
+#       - event: result  -> final JSON {preview_url, files, chat_id, project_id}
+#       - event: error   -> error JSON
+#     """
+#     # local imports to avoid modifying your global imports
+#     import json
+#     import requests
+#     from typing import Optional
+#     from fastapi.responses import StreamingResponse
+#
+#     MODEL_API_URL = "https://api.v0.dev/v1/chat/completions"
+#
+#     def sse_format(data: dict | str, event: Optional[str] = None) -> str:
+#         """Format a dict or string as an SSE message."""
+#         payload = json.dumps(data) if isinstance(data, dict) else str(data)
+#         lines = []
+#         if event:
+#             lines.append(f"event: {event}")
+#         for chunk in payload.splitlines():
+#             lines.append(f"data: {chunk}")
+#         lines.append("")  # blank line terminator
+#         return "\n".join(lines) + "\n"
+#
+#     def event_stream():
+#         # 1) Stream from Model API (OpenAI-compatible SSE)
+#         messages = []
+#         if req.system:
+#             messages.append({"role": "system", "content": req.system})
+#         messages.append({"role": "user", "content": req.user_prompt})
+#
+#         model_id = req.model_id or "v0-1.5-md"
+#         model_payload = {
+#             "model": model_id,
+#             "messages": messages,
+#             "stream": True,
+#         }
+#
+#         yield sse_format({"message": "starting generation (streaming tokens)..."}, event="status")
+#
+#         try:
+#             with requests.post(
+#                     MODEL_API_URL,
+#                     headers={**HEADERS, "Content-Type": "application/json"},
+#                     json=model_payload,
+#                     stream=True,
+#                     timeout=600,
+#             ) as r:
+#                 r.raise_for_status()
+#                 buffer = ""
+#                 for chunk in r.iter_content(chunk_size=1024, decode_unicode=True):
+#                     if not chunk:
+#                         continue
+#                     buffer += chunk
+#                     # Parse SSE lines (each starts with 'data: ')
+#                     while True:
+#                         nl = buffer.find("\n")
+#                         if nl == -1:
+#                             break
+#                         line = buffer[:nl].strip()
+#                         buffer = buffer[nl + 1:]
+#                         if not line:
+#                             continue
+#                         if line.startswith("data: "):
+#                             data = line[6:]
+#                             if data == "[DONE]":
+#                                 yield sse_format({"message": "stream complete"}, event="status")
+#                                 raise StopIteration
+#
+#                             # Try to parse JSON; but be defensive about shape
+#                             try:
+#                                 obj = json.loads(data)
+#                             except json.JSONDecodeError:
+#                                 # Non-JSON keepalive/comment — ignore
+#                                 continue
+#
+#                             # If the API returned an error envelope
+#                             if isinstance(obj, dict) and obj.get("error"):
+#                                 yield sse_format({"error": obj["error"]}, event="error")
+#                                 continue
+#
+#                             # OpenAI-style stream frame: choices may be missing or empty
+#                             choices = obj.get("choices") or []
+#                             if not choices:
+#                                 # Nothing to emit; just continue
+#                                 continue
+#
+#                             delta = choices[0].get("delta") or {}
+#
+#                             # Sometimes the first delta carries only {"role": "assistant"}; ignore
+#                             content = delta.get("content")
+#                             if content:
+#                                 # This is a token chunk (text)
+#                                 yield sse_format(content, event="token")
+#         except StopIteration:
+#             pass
+#         except Exception as e:
+#             yield sse_format({"error": f"model stream error: {str(e)}"}, event="error")
+#             return
+#
+#         # 2) Finalize via your existing Platform API flow
+#         yield sse_format({"message": "finalizing with Platform API..."}, event="status")
+#
+#         try:
+#             # Reuse your existing function directly (no HTTP hop)
+#             result = generate_or_continue(req)  # calls your /landing-page/generate logic
+#             yield sse_format(result, event="result")
+#         except Exception as e:
+#             yield sse_format({"error": f"finalize error: {str(e)}"}, event="error")
+#
+#     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 # -------- NEW: Deploy endpoint --------
